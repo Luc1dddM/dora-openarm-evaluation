@@ -1,12 +1,12 @@
 # OpenArm ACT inference with Dora
 
-Run an ACT policy on [OpenArm](https://openarm.dev/) with [Dora](https://dora-rs.ai/) and LeRobot. For a first run without hardware, use [MuJoCo](#run-in-mujoco). For a physical pedestal robot, choose the mode matching your training data.
+Run an ACT policy on [OpenArm](https://openarm.dev/) with [Dora](https://dora-rs.ai/) and LeRobot. For a first run without hardware, use [MuJoCo](#run-in-mujoco). For a physical robot, download a checkpoint and choose the mode it was trained for.
 
 | Mode | Checkpoint | Inputs and motion |
 | --- | --- | --- |
 | MuJoCo | Downloaded automatically from Hugging Face | Five simulated cameras and two simulated arms |
-| ACT Bottle | Download manually | Landscape ceiling image and live state from both arms. ACT controls both arms. |
-| ACT Pick & Place | Download manually | Portrait-resized ceiling image, live right state and fixed left training mean. ACT controls the right arm. |
+| [Both arms](#both-arms) | Bimanual ACT model | Landscape ceiling image and live state from both arms. ACT controls both arms. |
+| [Right arm only](#right-arm-only) | Right-arm ACT model | Portrait-resized ceiling image, live right state and fixed left training mean. ACT controls the right arm. |
 
 **Arm Start moves both physical arms in either hardware mode.** The right-only setting applies to ACT predictions.
 
@@ -69,20 +69,17 @@ dora run dataflow-docker-inference.yaml --uv
 
 ## Prepare a real-robot checkpoint
 
-Download the complete LeRobot ACT export for your chosen task from your model provider. Weights are excluded from Git. Extract the archive and put the **contents** of the exported model folder in the matching directory below.
+Download the complete LeRobot ACT checkpoint for the arms you want to control. Weights are excluded from Git. You only need one checkpoint to run one mode.
 
-| Mode | Default directory relative to the repository root |
-| --- | --- |
-| Both arms | `checkpoints/act_bottle/drive-download-20261215T024846Z-1-001/` |
-| Right arm | `checkpoints/act_pick_and_place/` |
+| If your model was trained to control | Extract its files into | Run |
+| --- | --- | --- |
+| Both arms | `checkpoints/bimanual/` | [Both arms](#both-arms) |
+| The right arm only | `checkpoints/right/` | [Right arm only](#right-arm-only) |
 
-For example, if the Bottle ZIP contains the files directly at its root, use the following commands. Adjust the ZIP location as needed.
+Create the folders from the repository root and place `config.json` directly inside the folder you chose.
 
 ```bash
-dest=checkpoints/act_bottle/drive-download-20261215T024846Z-1-001
-mkdir -p "$dest"
-unzip ~/Downloads/drive-download-20261215T024846Z-1-001.zip -d "$dest"
-ls -lh "$dest"
+mkdir -p checkpoints/bimanual checkpoints/right
 ```
 
 Each model directory should look like this. Keep the processor files and their matching weights together.
@@ -97,7 +94,9 @@ policy_postprocessor_step_0_unnormalizer_processor.safetensors
 train_config.json  (optional)
 ```
 
-If extraction creates an extra folder such as `pretrained_model/`, point Terminal A directly at the folder containing `config.json` with `export ACT_CHECKPOINT=/absolute/path/to/pretrained_model`. Run `unset ACT_CHECKPOINT` to restore the defaults before switching modes. Both policies must accept 16 state values and predict 16 action values in right-then-left order. The bundled `act_left_state_anchor.npy` is specific to the right-only training data.
+If you keep the files elsewhere, change `ACT_CHECKPOINT` in the Terminal A command to the directory containing `config.json`.
+
+**Compatibility** — Both modes currently require 16 state values and 16 action values (right 8, then left 8). Right-arm mode uses only the first 8 predicted actions. A model with only 8 outputs requires a code change. For right-arm mode, check that the portrait resize and the fixed left-arm state in `act_left_state_anchor.npy` match your training data.
 
 ## Prepare the hardware environment
 
@@ -130,11 +129,12 @@ Read the [OpenArm safety guide](https://docs.openarm.dev/getting-started/safety-
 
 Choose **one** pair of commands. Start Terminal A first and wait for `Listening on` before starting Terminal B. The server alone loads the model without starting the drivers.
 
-### ACT Bottle — both arms
+### Both arms
 
 ```bash
 # Terminal A
-ACT_BIMANUAL=1 .venv_server/bin/python -u act_right_policy_server.py
+ACT_CHECKPOINT="$PWD/checkpoints/bimanual" ACT_BIMANUAL=1 \
+  .venv_server/bin/python -u act_right_policy_server.py
 ```
 
 ```bash
@@ -142,11 +142,12 @@ ACT_BIMANUAL=1 .venv_server/bin/python -u act_right_policy_server.py
 ARM_IO_ENABLED=1 .venv/bin/dora run dataflow-act-real-bimanual.yaml --uv
 ```
 
-### ACT Pick & Place — right arm
+### Right arm only
 
 ```bash
 # Terminal A
-ACT_BIMANUAL=0 .venv_server/bin/python -u act_right_policy_server.py /dev/shm/policy-server-act-right.socket
+ACT_CHECKPOINT="$PWD/checkpoints/right" ACT_BIMANUAL=0 \
+  .venv_server/bin/python -u act_right_policy_server.py /dev/shm/policy-server-act-right.socket
 ```
 
 ```bash

@@ -153,23 +153,27 @@ def main():
         sock.bind(socket_path)
         sock.listen()
         try:
-            with sock.accept()[0] as conn:
-                print("Connected")
-                with conn.makefile("rw") as io:
-                    for line in io:
-                        request = json.loads(line)
-                        if request.get("reset"):
-                            # A new episode started: drop the action queue and
-                            # any state cached in the processor pipelines.
-                            policy.reset()
-                            preprocessor.reset()
-                            postprocessor.reset()
-                        with pa.OSFile(request["data_path"], "rb") as f:
-                            with pa.ipc.open_file(f) as reader:
-                                obs = reader.get_batch(0).to_struct_array()[0]
-                        actions = infer(policy, preprocessor, postprocessor, obs)
-                        io.write(json.dumps(actions) + "\n")
-                        io.flush()
+            while True:
+                try:
+                    with sock.accept()[0] as conn:
+                        print("Connected")
+                        with conn.makefile("rw") as io:
+                            for line in io:
+                                request = json.loads(line)
+                                if request.get("reset"):
+                                    # A new episode started: drop the action queue and
+                                    # any state cached in the processor pipelines.
+                                    policy.reset()
+                                    preprocessor.reset()
+                                    postprocessor.reset()
+                                with pa.OSFile(request["data_path"], "rb") as f:
+                                    with pa.ipc.open_file(f) as reader:
+                                        obs = reader.get_batch(0).to_struct_array()[0]
+                                actions = infer(policy, preprocessor, postprocessor, obs)
+                                io.write(json.dumps(actions) + "\n")
+                                io.flush()
+                except (BrokenPipeError, ConnectionResetError) as exc:
+                    print(f"Client disconnected: {exc}", flush=True)
         finally:
             if os.path.exists(socket_path):
                 os.remove(socket_path)

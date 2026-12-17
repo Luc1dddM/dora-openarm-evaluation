@@ -17,11 +17,11 @@ nodes:
   - id: observer
     build: pip install -e  nodes/dora-openarm-observer
     path: dora-openarm-observer
-    args: "--arms mujoco"
+    args: "--arms right,left"
     inputs:
-      tick: quittable-tick-observer/tick # 30 Hz gate
-      arm_right: mujoco-collect/arm_right_observation
-      arm_left: mujoco-collect/arm_left_observation
+      tick: quittable-tick-observer/tick # 2 Hz inference smoke test
+      arm_right: mujoco-collect/position_right
+      arm_left: mujoco-collect/position_left
       camera_wrist_right: mujoco-collect/camera_wrist_right
       camera_wrist_left: mujoco-collect/camera_wrist_left
       camera_head_left: mujoco-collect/camera_head_left
@@ -37,8 +37,8 @@ nodes:
     # build: pip install dora-openarm-quitter
     path: dora-openarm-quitter
     inputs:
-      # 250Hz
-      tick: dora/timer/millis/4
+      # 2Hz initial inference smoke test
+      tick: dora/timer/millis/500
     outputs:
       - tick
 
@@ -66,7 +66,7 @@ nodes:
   - id: actions-executor
     build: pip install -e nodes/dora-openarm-actions-executor
     path: dora-openarm-actions-executor
-    args: "--upsample --filter"
+    args: "--upsample --control-hz 10"
     inputs:
       actions: policy-server/actions
     outputs:
@@ -77,14 +77,15 @@ nodes:
   - id: mujoco-collect
     build: pip install -e nodes/dora-openarm-mujoco
     path: dora-openarm-mujoco
-    args: "--scene demo --keyframe home --enable-collision --ctrl --viewer --render"
+    args: "--scene demo --keyframe home --enable-collision --ctrl --viewer 10 --render"
     inputs:
-      position_left: actions-executor/move_position_left
-      position_right: actions-executor/move_position_right
+      move_position_left: actions-executor/move_position_left
+      move_position_right: actions-executor/move_position_right
+      request_position: dora/timer/millis/100
     outputs:
       - status
-      - arm_right_observation
-      - arm_left_observation
+      - position_right
+      - position_left
       - camera_wrist_right
       - camera_wrist_left
       - camera_head_left

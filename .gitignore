@@ -13,3 +13,10 @@
 # limitations under the License.
 
 /out/
+/checkpoints/
+/.venv*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.bak
+/MUJOCO_LOG.TXT

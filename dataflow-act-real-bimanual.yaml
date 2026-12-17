@@ -1,0 +1,126 @@
+# OpenArm real ACT with paired right and left targets.
+nodes:
+  - id: gate
+    path: ./.venv/bin/python
+    args: "-u act_real_right_gate.py"
+    env:
+      ACT_BIMANUAL: "1"
+    inputs:
+      gate_tick: dora/timer/millis/100
+      right_status: arm-right/status
+      left_status: arm-left/status
+      right_state:
+        source: arm-right/state
+        queue_size: 1
+      left_state:
+        source: arm-left/state
+        queue_size: 1
+      right_dispatched_position:
+        source: arm-right/commanded_position
+        queue_size: 1
+      left_dispatched_position:
+        source: arm-left/commanded_position
+        queue_size: 1
+      camera:
+        source: camera-ceiling/image
+        queue_size: 1
+      policy_actions:
+        source: policy-server/actions
+        queue_size: 1
+      move_both:
+        source: actions-executor/move_position_both
+        queue_size: 1
+    outputs:
+      - arm_command
+      - safe_actions
+      - move_right
+      - move_left
+
+  - id: arm-right
+    path: ../dora-openarm-data-collection/.venv/bin/python
+    args: "-u -m dora_openarm.main --side right --no-align --config ../dora-openarm-data-collection/.venv/lib/python3.12/site-packages/openarm_driver/configs/openarm_pedestal.yaml"
+    env:
+      PYTHONPATH: ./nodes/dora-openarm/src
+    inputs:
+      request_state: dora/timer/millis/100
+      command: gate/arm_command
+      move_position:
+        source: gate/move_right
+        queue_size: 1
+    outputs:
+      - state
+      - status
+      - commanded_position
+
+  - id: arm-left
+    path: ../dora-openarm-data-collection/.venv/bin/python
+    args: "-u -m dora_openarm.main --side left --no-align --config ../dora-openarm-data-collection/.venv/lib/python3.12/site-packages/openarm_driver/configs/openarm_pedestal.yaml"
+    env:
+      PYTHONPATH: ./nodes/dora-openarm/src
+    inputs:
+      request_state: dora/timer/millis/100
+      command: gate/arm_command
+      move_position:
+        source: gate/move_left
+        queue_size: 1
+    outputs:
+      - state
+      - status
+      - commanded_position
+
+  - id: camera-ceiling
+    restart_policy: on-failure
+    path: ../dora-openarm-data-collection/.venv/bin/opencv-video-capture
+    env:
+      CAPTURE_PATH: "/dev/video6"
+      ENCODING: "jpeg"
+      IMAGE_WIDTH: "1280"
+      IMAGE_HEIGHT: "720"
+      JPEG_QUALITY: "90"
+    inputs:
+      tick: dora/timer/millis/66
+    outputs:
+      - image
+
+  - id: observer
+    path: ./.venv/bin/python
+    args: "-u act_real_observer.py"
+    env:
+      ACT_BIMANUAL: "1"
+    inputs:
+      tick: dora/timer/millis/333
+      right_position:
+        source: arm-right/state
+        queue_size: 1
+      left_position:
+        source: arm-left/state
+        queue_size: 1
+      right_status: arm-right/status
+      left_status: arm-left/status
+      camera:
+        source: camera-ceiling/image
+        queue_size: 1
+    outputs:
+      - observation
+
+  - id: policy-server
+    restart_policy: on-failure
+    path: ./.venv/bin/dora-openarm-local-policy-server
+    env:
+      SOCKET: /dev/shm/policy-server-act-bimanual.socket
+    inputs:
+      observation:
+        source: observer/observation
+        queue_size: 1
+    outputs:
+      - actions
+
+  - id: actions-executor
+    path: ./.venv/bin/dora-openarm-actions-executor
+    args: "--arms right,left --combined --upsample --control-hz 30"
+    inputs:
+      actions:
+        source: gate/safe_actions
+        queue_size: 1
+    outputs:
+      - move_position_both

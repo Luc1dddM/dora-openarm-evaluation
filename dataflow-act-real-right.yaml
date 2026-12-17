@@ -1,0 +1,116 @@
+# OpenArm real bimanual startup, ACT right-arm-only execution.
+# SAFE BY DEFAULT: no motors enable until operator presses Start on localhost UI
+# AND gate launched with ARM_IO_ENABLED=1; Enable ACT requires separate click.
+# Left arm receives ZERO model action commands; it holds its startup pose.
+nodes:
+  - id: gate
+    path: ./.venv/bin/python
+    args: "-u act_real_right_gate.py"
+    inputs:
+      gate_tick: dora/timer/millis/100
+      right_status: arm-right/status
+      left_status: arm-left/status
+      right_state:
+        source: arm-right/state
+        queue_size: 1
+      right_dispatched_position:
+        source: arm-right/commanded_position
+        queue_size: 1
+      left_state:
+        source: arm-left/state
+        queue_size: 1
+      camera:
+        source: camera-ceiling/image
+        queue_size: 1
+      policy_actions:
+        source: policy-server/actions
+        queue_size: 1
+      move_right:
+        source: actions-executor/move_position_right
+        queue_size: 1
+    outputs:
+      - arm_command
+      - safe_actions
+      - move_right
+
+  - id: arm-right
+    path: ../dora-openarm-data-collection/.venv/bin/python
+    args: "-u -m dora_openarm.main --side right --no-align --config ../dora-openarm-data-collection/.venv/lib/python3.12/site-packages/openarm_driver/configs/openarm_pedestal.yaml"
+    env:
+      PYTHONPATH: "./nodes/dora-openarm/src"
+    inputs:
+      request_state: dora/timer/millis/100
+      command: gate/arm_command
+      move_position:
+        source: gate/move_right
+        queue_size: 1
+    outputs:
+      - state
+      - status
+      - commanded_position
+
+  - id: arm-left
+    path: ../dora-openarm-data-collection/.venv/bin/dora-openarm
+    args: "--side left --no-align --config ../dora-openarm-data-collection/.venv/lib/python3.12/site-packages/openarm_driver/configs/openarm_pedestal.yaml"
+    inputs:
+      request_state: dora/timer/millis/100
+      command: gate/arm_command
+      # Deliberately NO move_position input: ACT cannot move left arm.
+    outputs:
+      - state
+      - status
+
+  - id: camera-ceiling
+    restart_policy: on-failure
+    path: ../dora-openarm-data-collection/.venv/bin/opencv-video-capture
+    env:
+      CAPTURE_PATH: "/dev/video6"
+      ENCODING: "jpeg"
+      IMAGE_WIDTH: "1280"
+      IMAGE_HEIGHT: "720"
+      JPEG_QUALITY: "90"
+    inputs:
+      tick: dora/timer/millis/66  # 15Hz capture smoke test; native camera 30 FPS
+    outputs:
+      - image
+
+  - id: observer
+    path: ./.venv/bin/python
+    args: "-u act_real_observer.py"
+    inputs:
+      tick: dora/timer/millis/333  # ~3Hz policy; chunk actions at 30Hz
+      right_position:
+        source: arm-right/state
+        queue_size: 1
+      left_position:
+        source: arm-left/state
+        queue_size: 1
+      right_status: arm-right/status
+      left_status: arm-left/status
+      camera:
+        source: camera-ceiling/image
+        queue_size: 1
+    outputs:
+      - observation
+
+  - id: policy-server
+    restart_policy: on-failure
+    path: ./.venv/bin/dora-openarm-local-policy-server
+    env:
+      SOCKET: "/dev/shm/policy-server-act-right.socket"
+    inputs:
+      observation:
+        source: observer/observation
+        queue_size: 1
+    outputs:
+      - actions
+
+  - id: actions-executor
+    path: ./.venv/bin/dora-openarm-actions-executor
+    args: "--arms right --upsample --control-hz 30"
+    inputs:
+      actions:
+        source: gate/safe_actions
+        queue_size: 1
+    outputs:
+      - move_position_right

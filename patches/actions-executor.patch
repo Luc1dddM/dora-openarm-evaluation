@@ -1,0 +1,70 @@
+diff --git a/nodes/dora-openarm-actions-executor/src/dora_openarm_actions_executor/main.py b/nodes/dora-openarm-actions-executor/src/dora_openarm_actions_executor/main.py
+index c7e874a..e860296 100644
+--- a/nodes/dora-openarm-actions-executor/src/dora_openarm_actions_executor/main.py
++++ b/nodes/dora-openarm-actions-executor/src/dora_openarm_actions_executor/main.py
+@@ -134,7 +134,7 @@ class BiquadLowpass:
+         return y.astype(np.float32)
+ 
+ 
+-async def _main_executor(node, events, arms, use_upsample, use_filter, control_hz):
++async def _main_executor(node, events, arms, use_upsample, use_filter, control_hz, combined=False):
+     def blend(canceled_positions, next_positions):
+         n = len(canceled_positions)
+         overlapped_positions = next_positions[:n]
+@@ -239,6 +239,17 @@ async def _main_executor(node, events, arms, use_upsample, use_filter, control_h
+                 canceled_positions = positions[consumed_raw_steps:]
+                 break
+ 
++            if combined:
++                metadata = {"timestamp": timestamp}
++                if "observation_timestamp" in event["metadata"]:
++                    metadata["observation_timestamp"] = event["metadata"]["observation_timestamp"]
++                node.send_output(
++                    "move_position_both",
++                    pa.array([{"qpos": position}], type=QPOS_TYPE),
++                    metadata,
++                )
++                continue
++
+             offset = 0
+             n_elements = 8  # 7 joints + 1 gripper
+             if "right" in arms:
+@@ -279,11 +290,11 @@ async def _main_dora(node, events, executor_task):
+     executor_task.cancel()
+ 
+ 
+-async def _main_async(arms, use_upsample, use_filter, control_hz):
++async def _main_async(arms, use_upsample, use_filter, control_hz, combined=False):
+     node = dora.Node()
+     events = asyncio.Queue()
+     executor_task = asyncio.create_task(
+-        _main_executor(node, events, arms, use_upsample, use_filter, control_hz)
++        _main_executor(node, events, arms, use_upsample, use_filter, control_hz, combined)
+     )
+     dora_task = asyncio.create_task(_main_dora(node, events, executor_task))
+ 
+@@ -319,9 +330,16 @@ def main():
+         type=float,
+         help="motor control frequency (Hz)",
+     )
++    parser.add_argument(
++        "--combined",
++        action="store_true",
++        help="Emit one move_position_both sample in right,left order",
++    )
+ 
+     args = parser.parse_args()
+     arms = args.arms.split(",")
++    if args.combined and arms != ["right", "left"]:
++        parser.error("--combined requires --arms right,left")
+ 
+     asyncio.run(
+         _main_async(
+@@ -329,6 +347,7 @@ def main():
+             use_upsample=args.upsample,
+             use_filter=args.filter,
+             control_hz=args.control_hz,
++            combined=args.combined,
+         )
+     )
+ 

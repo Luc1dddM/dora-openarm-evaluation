@@ -1,0 +1,16 @@
+diff --git a/nodes/dora-openarm-local-policy-server/src/dora_openarm_local_policy_server/main.py b/nodes/dora-openarm-local-policy-server/src/dora_openarm_local_policy_server/main.py
+index 7009747..38e8ee7 100644
+--- a/nodes/dora-openarm-local-policy-server/src/dora_openarm_local_policy_server/main.py
++++ b/nodes/dora-openarm-local-policy-server/src/dora_openarm_local_policy_server/main.py
+@@ -113,6 +113,11 @@ def _main_dora(io, shared_dir):
+             metadata = {"interval": actions["interval"], "reset": request["reset"]}
+             if "cutoff_hz" in actions:
+                 metadata["cutoff_hz"] = actions["cutoff_hz"]
++            # Keep the observation capture time. The real-robot gate uses it
++            # to reject actions computed before a fresh Enable click.
++            source_timestamp = request.get("metadata", {}).get("timestamp")
++            if isinstance(source_timestamp, int) and not isinstance(source_timestamp, bool):
++                metadata["observation_timestamp"] = source_timestamp
+             node.send_output(
+                 "actions",
+                 pa.array(actions["positions"], type=pa.list_(pa.float32())),
